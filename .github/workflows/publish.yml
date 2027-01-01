@@ -1,14 +1,6 @@
 name: Publish
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '*/Project/Sources/**/*.4dm'
-      - '*/Project/Sources/*/*.4DForm'
-      - '*/Project/Sources/*.4DCatalog'
-      - '*/Project/Resources/**'
-      - 'TEI/Resources/**'
   workflow_dispatch:
     inputs:
       use_self_hosted:
@@ -66,18 +58,19 @@ jobs:
         with:
           mode: ${{ inputs.mode || 'patch' }}
 
-      - name: Increment component version without rebasing onto unbuilt source
-        id: version
-        env:
-          VERSION_MODE: ${{ inputs.mode || 'patch' }}
+      - name: Verify main is current before bumping version
         shell: bash
         run: |
           set -euo pipefail
           git fetch origin main
           test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
-          npm version "$VERSION_MODE" --no-git-tag-version
-          version=$(node -p 'require("./package.json").version')
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Increment component version from Info.plist
+        id: version
+        uses: miyako/4D/.github/actions/component-version@v1
+        with:
+          mode: ${{ steps.configure.outputs.mode }}
+          commit: "false"
 
       - uses: actions/download-artifact@v4
         with:
@@ -117,6 +110,11 @@ jobs:
           pack_project: 'true'
           use_standard_zip: 'true'
 
+      - name: Convert component layout
+        uses: miyako/4D/.github/actions/component-layout@v1
+        with:
+          product_path: ${{ steps.build.outputs.product_path }}
+
       - name: Setup signing keychain
         id: keychain
         uses: miyako/4D/.github/actions/deployment-setup-keychain@v1
@@ -136,8 +134,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          server="$PRODUCT_PATH/Resources/bin/macOS/text-embeddings-router"
-          windows="$PRODUCT_PATH/Resources/bin/Windows/text-embeddings-router.exe"
+          server="$PRODUCT_PATH/Contents/Resources/bin/macOS/text-embeddings-router"
+          windows="$PRODUCT_PATH/Contents/Resources/bin/Windows/text-embeddings-router.exe"
           test -s "$server"
           cmp native-component/macOS/text-embeddings-router "$server"
           cmp native-component/Windows/text-embeddings-router.exe "$windows"
@@ -181,7 +179,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json
+          git add Info.plist package.json
           git commit -m "$VERSION" -m "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"
           git push origin HEAD:main
           gh release create "$VERSION" TEI.dmg TEI.zip notarization.json component-signing.json \
